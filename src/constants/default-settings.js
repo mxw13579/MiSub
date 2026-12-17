@@ -79,6 +79,7 @@ prependGroupName: false
         enabled: true,
         enableGroupAutoFastest: true,
         hideInfoNodes: true,
+        exemptSelfHosted: true,
         defaultMaxLatencyMs: 800,
         failStrikeThreshold: 3,
         recoveryCooldownHours: 24,

@@ -31,6 +31,7 @@ function ensureNodeStabilityDefaults() {
       enabled: true,
       enableGroupAutoFastest: true,
       hideInfoNodes: true,
+      exemptSelfHosted: true,
       defaultMaxLatencyMs: 800,
       failStrikeThreshold: 3,
       recoveryCooldownHours: 24,
@@ -43,6 +44,7 @@ function ensureNodeStabilityDefaults() {
   if (s.enabled === undefined) s.enabled = true;
   if (s.enableGroupAutoFastest === undefined) s.enableGroupAutoFastest = true;
   if (s.hideInfoNodes === undefined) s.hideInfoNodes = true;
+  if (s.exemptSelfHosted === undefined) s.exemptSelfHosted = true;
   if (!s.defaultMaxLatencyMs) s.defaultMaxLatencyMs = 800;
   if (!s.failStrikeThreshold) s.failStrikeThreshold = 3;
   if (!s.recoveryCooldownHours) s.recoveryCooldownHours = 24;
@@ -166,13 +168,21 @@ onMounted(() => {
     </div>
 
     <!-- 核心开关 -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
       <label class="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50/70 px-4 py-3 cursor-pointer dark:border-gray-700 dark:bg-gray-800/50">
         <div>
           <div class="text-sm font-medium text-gray-900 dark:text-white">启用动态失联 / 高延迟剔除</div>
           <div class="text-xs text-gray-500 dark:text-gray-400">开启后自动隐藏已满连续失败次数的慢节点与死节点</div>
         </div>
         <input type="checkbox" v-model="settings.nodeStability.enabled" class="h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
+      </label>
+
+      <label class="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50/70 px-4 py-3 cursor-pointer dark:border-gray-700 dark:bg-gray-800/50">
+        <div>
+          <div class="text-sm font-medium text-gray-900 dark:text-white">自建节点免受测速屏蔽</div>
+          <div class="text-xs text-gray-500 dark:text-gray-400">开启后所有「自建」节点永久保留，不受延迟上限与超时拉黑影响</div>
+        </div>
+        <input type="checkbox" v-model="settings.nodeStability.exemptSelfHosted" class="h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
       </label>
 
       <label class="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50/70 px-4 py-3 cursor-pointer dark:border-gray-700 dark:bg-gray-800/50">

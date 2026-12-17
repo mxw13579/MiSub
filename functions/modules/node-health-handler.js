@@ -58,12 +58,21 @@ export function normalizeStabilityConfig(raw = {}) {
         enabled: src.enabled !== false,
         enableGroupAutoFastest: src.enableGroupAutoFastest !== false,
         hideInfoNodes: src.hideInfoNodes !== false,
+        exemptSelfHosted: src.exemptSelfHosted !== false,
         defaultMaxLatencyMs: Math.max(100, Math.min(10000, Number(src.defaultMaxLatencyMs) || defaults.defaultMaxLatencyMs)),
         failStrikeThreshold: Math.max(1, Math.min(20, Number(src.failStrikeThreshold) || defaults.failStrikeThreshold)),
         recoveryCooldownHours: Math.max(1, Math.min(720, Number(src.recoveryCooldownHours) || defaults.recoveryCooldownHours)),
         probeToken: String(src.probeToken || '').trim(),
         regionLatencyLimits: limits
     };
+}
+
+export function isSelfHostedNodeName(rawName = '', settings = {}) {
+    const key = normalizeNodeHealthKey(rawName);
+    if (!key) return false;
+    const customPrefix = String(settings?.defaultPrefixSettings?.manualNodePrefix || '自建').trim();
+    const prefixes = Array.from(new Set([customPrefix, '自建', '手动节点'].filter(Boolean)));
+    return prefixes.some(p => key === p || key.startsWith(`${p}-`) || key.startsWith(`${p}_`) || key.startsWith(`${p} `) || key.startsWith(`${p}|`));
 }
 
 function resolveRegionMaxLatency(region, stabilityConfig) {
@@ -105,7 +114,7 @@ export async function handleNodeHealthReport(request, env) {
         return createErrorResponse('Method Not Allowed', 405);
     }
 
-    const { adapter, stability } = await getAdapterAndSettings(env);
+    const { adapter, settings, stability } = await getAdapterAndSettings(env);
     const headerToken = (request.headers.get('X-Probe-Token') || '').trim();
     const isCookieAuthed = await authMiddleware(request, env);
     const isTokenAuthed = Boolean(stability.probeToken && headerToken && headerToken === stability.probeToken);
@@ -139,6 +148,13 @@ export async function handleNodeHealthReport(request, env) {
 
         const key = normalizeNodeHealthKey(rawName);
         if (!key) continue;
+
+        if (stability.exemptSelfHosted && isSelfHostedNodeName(rawName, settings)) {
+            if (store.nodes[key]) {
+                delete store.nodes[key];
+            }
+            continue;
+        }
 
         const meta = extractNodeMetadata(rawName);
         const region = String(item?.region || meta.region || '其他').trim();
@@ -202,9 +218,13 @@ export async function handleNodeHealthReport(request, env) {
         }
     }
 
-    // 清理超过 14 天未再出现的陈旧节点记录，控制 KV 体积
+    // 清理超过 14 天未再出现的陈旧节点记录（以及开启自建豁免时的历史自建记录），控制 KV 体积
     const expireCutoff = Date.now() - 14 * 24 * 3600 * 1000;
     for (const [k, v] of Object.entries(store.nodes)) {
+        if (stability.exemptSelfHosted && (isSelfHostedNodeName(k, settings) || isSelfHostedNodeName(v?.name, settings))) {
+            delete store.nodes[k];
+            continue;
+        }
         const ts = Date.parse(v?.updatedAt || '');
         if (Number.isFinite(ts) && ts < expireCutoff) {
             delete store.nodes[k];
@@ -354,6 +374,11 @@ export async function filterQuarantinedNodeLines(combinedNodeList, storageAdapte
             if (!stability.hideInfoNodes) {
                 kept.push(line);
             }
+            continue;
+        }
+
+        if (stability.exemptSelfHosted && isSelfHostedNodeName(nodeName, config)) {
+            kept.push(line);
             continue;
         }
 
