@@ -448,8 +448,10 @@ function parseVmessUrl(url) {
             if (config.alpn) proxy.alpn = String(config.alpn).split(',').map(s => s.trim());
         }
 
-        // UDP
-        // proxy.udp = true;
+        // [重要] dialer-proxy 链式代理
+        if (params.get('dp')) {
+            proxy['dialer-proxy'] = params.get('dp');
+        }
 
         return proxy;
     } catch (e) {
@@ -608,8 +610,10 @@ function parseSsUrl(url) {
             }
         }
 
-        // UDP
-        // proxy.udp = true;
+        // [重要] dialer-proxy 链式代理
+        if (params.get('dp')) {
+            proxy['dialer-proxy'] = params.get('dp');
+        }
 
         return proxy;
     } catch (e) {
