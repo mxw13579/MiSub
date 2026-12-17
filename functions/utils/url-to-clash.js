@@ -1088,6 +1088,7 @@ function parseAnytlsUrl(url) {
             || params.get('peer-cert-sha256')
             || params.get('certSha256');
         if (pinnedPeerCertSha256) proxy.pinnedPeerCertSha256 = pinnedPeerCertSha256;
+        if (params.get('dp')) proxy['dialer-proxy'] = params.get('dp');
 
         proxy.udp = true;
         return proxy;

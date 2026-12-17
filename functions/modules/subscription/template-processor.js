@@ -167,9 +167,16 @@ function extractSourcePrefixFromProxyName(name = '') {
 
 function buildHiddenAutoHelperGroup(shortLabel, rawMembers, enableAutoFastest) {
     if (!enableAutoFastest) return null;
-    const realMembers = (rawMembers || []).filter(
-        name => !isInfoAnnouncementNode(name) && !/[iI][pP][vV]6/.test(name)
+    let realMembers = (rawMembers || []).filter(
+        name => !isInfoAnnouncementNode(name) && !/[iI][pP][vV]6/.test(name) && !/Bage-直连/.test(name)
     );
+    // 在跨国全局「自建-自动最快」组中排除限量/动态家宽落地节点，避免自动抢占耗尽家宽流量或因多国切换引起出口 IP 频繁横跳
+    if (shortLabel === '自建') {
+        const backboneOnly = realMembers.filter(name => !/家宽/.test(name));
+        if (backboneOnly.length >= 2) {
+            realMembers = backboneOnly;
+        }
+    }
     if (realMembers.length < 2) return null;
 
     return {
@@ -178,9 +185,9 @@ function buildHiddenAutoHelperGroup(shortLabel, rawMembers, enableAutoFastest) {
         members: realMembers,
         filters: [],
         options: {
-            url: 'https://www.gstatic.com/generate_204',
-            interval: 120,
-            tolerance: 40,
+            url: 'http://cp.cloudflare.com/generate_204',
+            interval: 300,
+            tolerance: 120,
             hidden: true,
             'max-failed-times': 3
         }
