@@ -281,7 +281,20 @@ export function renderClashFromTemplateModel(model) {
             ],
             'nameserver': remoteDoH
         },
-        'proxies': normalizedModel.proxies,
+        'proxies': (() => {
+            const validTargets = new Set([
+                ...normalizedModel.proxies.map(p => p?.name).filter(Boolean),
+                ...normalizedModel.groups.map(g => g?.name).filter(Boolean)
+            ]);
+            return normalizedModel.proxies.map(proxy => {
+                if (proxy && proxy['dialer-proxy'] && !validTargets.has(proxy['dialer-proxy'])) {
+                    const cloned = { ...proxy };
+                    delete cloned['dialer-proxy'];
+                    return cloned;
+                }
+                return proxy;
+            });
+        })(),
         'proxy-groups': normalizedModel.groups
             .filter(group =>
                 (Array.isArray(group.members) && group.members.length > 0) ||
