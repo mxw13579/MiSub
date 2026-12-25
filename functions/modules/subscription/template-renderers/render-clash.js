@@ -19,6 +19,52 @@ function filterAutoSelectMembers(group) {
     return members.filter(member => !['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'].includes(String(member).toUpperCase()));
 }
 
+const NON_GLOBAL_ROUTING_GROUP_REGEX = /(直连|拦截|广告|净化|漏网|手[动選]切换|DIRECT|REJECT|FINAL)/i;
+const PRIMARY_ENTRY_GROUP_REGEX = /(节点选择|自动选择|故障转移|负载均衡|Proxy|Select|Auto|Fallback)/i;
+const SOURCE_GROUP_PREFIX_REGEX = /^(?:🏠|📦)\s*/u;
+
+function buildGlobalProxyGroup(renderedProxyGroups, renderedProxies) {
+    if (!Array.isArray(renderedProxyGroups) || renderedProxyGroups.length === 0) return null;
+    if (renderedProxyGroups.some(g => String(g?.name || '').trim().toUpperCase() === 'GLOBAL')) {
+        return null;
+    }
+
+    const primaryGroups = [];
+    const regionOrMainGroups = [];
+    const sourceGroups = [];
+
+    renderedProxyGroups.forEach(group => {
+        const name = String(group?.name || '').trim();
+        if (!name || group.hidden) return;
+        if (NON_GLOBAL_ROUTING_GROUP_REGEX.test(name)) return;
+
+        if (PRIMARY_ENTRY_GROUP_REGEX.test(name)) {
+            primaryGroups.push(name);
+        } else if (SOURCE_GROUP_PREFIX_REGEX.test(name)) {
+            sourceGroups.push(name);
+        } else {
+            regionOrMainGroups.push(name);
+        }
+    });
+
+    const nodeNames = (renderedProxies || []).map(p => p?.name).filter(Boolean);
+    const members = Array.from(new Set([
+        ...primaryGroups,
+        ...regionOrMainGroups,
+        ...sourceGroups,
+        ...nodeNames,
+        'DIRECT',
+        'REJECT'
+    ]));
+
+    if (members.length === 0) return null;
+    return {
+        name: 'GLOBAL',
+        type: 'select',
+        proxies: members
+    };
+}
+
 const ACL4SSR_ROOT_PROVIDER_FILES = new Set([
     'apple',
     'banad',
@@ -295,23 +341,42 @@ export function renderClashFromTemplateModel(model) {
                 return proxy;
             });
         })(),
-        'proxy-groups': normalizedModel.groups
-            .filter(group =>
-                (Array.isArray(group.members) && group.members.length > 0) ||
-                (Array.isArray(group.filters) && group.filters.length > 0)
-            )
-            .map(group => {
-                const mappedType = mapGroupType(group.type);
-                const isAutoGroup = ['url-test', 'fallback', 'load-balance'].includes(mappedType);
-                return {
-                    name: group.name,
-                    type: mappedType,
-                    proxies: filterAutoSelectMembers(group),
-                    filter: Array.isArray(group.filters) && group.filters.length > 0 ? group.filters.join('|') : undefined,
-                    ...(isAutoGroup ? { lazy: true } : {}),
-                    ...group.options
-                };
-            }),
+        'proxy-groups': (() => {
+            const validTargets = new Set([
+                ...normalizedModel.proxies.map(p => p?.name).filter(Boolean),
+                ...normalizedModel.groups.map(g => g?.name).filter(Boolean)
+            ]);
+            const renderedProxies = normalizedModel.proxies.map(proxy => {
+                if (proxy && proxy['dialer-proxy'] && !validTargets.has(proxy['dialer-proxy'])) {
+                    const cloned = { ...proxy };
+                    delete cloned['dialer-proxy'];
+                    return cloned;
+                }
+                return proxy;
+            });
+            const renderedGroups = normalizedModel.groups
+                .filter(group =>
+                    (Array.isArray(group.members) && group.members.length > 0) ||
+                    (Array.isArray(group.filters) && group.filters.length > 0)
+                )
+                .map(group => {
+                    const mappedType = mapGroupType(group.type);
+                    const isAutoGroup = ['url-test', 'fallback', 'load-balance'].includes(mappedType);
+                    return {
+                        name: group.name,
+                        type: mappedType,
+                        proxies: filterAutoSelectMembers(group),
+                        filter: Array.isArray(group.filters) && group.filters.length > 0 ? group.filters.join('|') : undefined,
+                        ...(isAutoGroup ? { lazy: true } : {}),
+                        ...group.options
+                    };
+                });
+            const globalGroup = buildGlobalProxyGroup(renderedGroups, renderedProxies);
+            if (globalGroup) {
+                renderedGroups.push(globalGroup);
+            }
+            return renderedGroups;
+        })(),
         'rule-providers': Object.keys(ruleProviders).length > 0 ? ruleProviders : undefined,
         'rules': normalizedModel.rules.map(rule => {
             if (String(rule.type || '').toUpperCase() !== 'RULE-SET' || !rule.value) {

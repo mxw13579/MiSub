@@ -577,4 +577,41 @@ custom_proxy_group=🤖 AI 服务\`select\`[]🚀 节点选择\`[]DIRECT
         });
         expect(parsed.rules).toContain('RULE-SET,ai_0,🤖 AI 服务');
     });
+
+    it('pins visible region and source groups ahead of fixed nodes in Clash GLOBAL group', () => {
+        const rendered = renderClashFromIniTemplate(`
+[custom]
+ruleset=🎯 全球直连,[]GEOIP,CN
+ruleset=🚀 节点选择,[]FINAL
+custom_proxy_group=🚀 节点选择\`select\`[]♻️ 自动选择\`[]<%sourceStrategyChain%>\`[]<%regionSelectChain%>\`[]DIRECT
+custom_proxy_group=♻️ 自动选择\`url-test\`[]<%regionAutoChain%>\`http://cp.cloudflare.com/generate_204\`300,,120
+`, {
+            proxies: [
+                { name: '🇭🇰 自建-香港-01', type: 'trojan', server: '1.1.1.1', port: 443, password: 'pass' },
+                { name: '🇭🇰 自建-香港-02', type: 'trojan', server: '1.1.1.2', port: 443, password: 'pass' },
+                { name: '🇺🇸 日文-美国-01', type: 'trojan', server: '2.2.2.1', port: 443, password: 'pass' }
+            ]
+        });
+
+        const parsed = yaml.load(rendered);
+        const globalGroup = parsed['proxy-groups'].find(g => g.name === 'GLOBAL');
+
+        expect(globalGroup).toBeDefined();
+        expect(globalGroup.type).toBe('select');
+        // Primary & Region groups must come before Source groups, which must come before individual fixed nodes and DIRECT/REJECT
+        const hkIdx = globalGroup.proxies.indexOf('🇭🇰 香港');
+        const usIdx = globalGroup.proxies.indexOf('🇺🇸 美国');
+        const srcIdx = globalGroup.proxies.indexOf('🏠 自建');
+        const fixedNodeIdx = globalGroup.proxies.indexOf('🇭🇰 自建-香港-01');
+        const directIdx = globalGroup.proxies.indexOf('DIRECT');
+
+        expect(globalGroup.proxies[0]).toBe('🚀 节点选择');
+        expect(hkIdx).toBeGreaterThan(0);
+        expect(usIdx).toBeGreaterThan(0);
+        expect(hkIdx).toBeLessThan(srcIdx);
+        expect(srcIdx).toBeLessThan(fixedNodeIdx);
+        expect(fixedNodeIdx).toBeLessThan(directIdx);
+        // Hidden internal auto-fastest groups should not clutter GLOBAL
+        expect(globalGroup.proxies.some(name => name.startsWith('⚡ '))).toBe(false);
+    });
 });

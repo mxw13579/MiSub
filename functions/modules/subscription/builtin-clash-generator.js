@@ -68,6 +68,45 @@ function deduplicateNames(proxies) {
     });
 }
 
+const NON_GLOBAL_ROUTING_GROUP_REGEX = /(直连|拦截|广告|净化|漏网|手[动選]切换|DIRECT|REJECT|FINAL)/i;
+const PRIMARY_ENTRY_GROUP_REGEX = /(节点选择|自动选择|故障转移|负载均衡|总出口|Proxy|Select|Auto|Fallback)/i;
+const SOURCE_GROUP_PREFIX_REGEX = /^(?:🏠|📦)\s*/u;
+
+function buildBuiltinGlobalGroup(proxyGroups, publicProxies) {
+    if (!Array.isArray(proxyGroups) || proxyGroups.length === 0) return null;
+    if (proxyGroups.some(g => String(g?.name || '').trim().toUpperCase() === 'GLOBAL')) return null;
+
+    const primaryGroups = [];
+    const regionOrMainGroups = [];
+    const sourceGroups = [];
+
+    proxyGroups.forEach(group => {
+        const name = String(group?.name || '').trim();
+        if (!name || group.hidden) return;
+        if (NON_GLOBAL_ROUTING_GROUP_REGEX.test(name)) return;
+
+        if (PRIMARY_ENTRY_GROUP_REGEX.test(name)) {
+            primaryGroups.push(name);
+        } else if (SOURCE_GROUP_PREFIX_REGEX.test(name)) {
+            sourceGroups.push(name);
+        } else {
+            regionOrMainGroups.push(name);
+        }
+    });
+
+    const nodeNames = (publicProxies || []).map(p => p?.name).filter(Boolean);
+    const members = Array.from(new Set([
+        ...primaryGroups,
+        ...regionOrMainGroups,
+        ...sourceGroups,
+        ...nodeNames,
+        'DIRECT',
+        'REJECT'
+    ]));
+    if (members.length === 0) return null;
+    return { name: 'GLOBAL', type: 'select', proxies: members };
+}
+
 /**
  * 移除仅供内部分组使用、不能输出到 Clash/Mihomo 配置的字段。
  * @param {Object[]} proxies
@@ -193,6 +232,13 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
             const relayConfig = applyMihomoRelayDialerProxy(proxies, publicProxies, proxyGroups);
             publicProxies = relayConfig.proxies;
             proxyGroups = relayConfig.proxyGroups;
+        }
+
+        if (!isHiddifyClient) {
+            const globalGroup = buildBuiltinGlobalGroup(proxyGroups, publicProxies);
+            if (globalGroup) {
+                proxyGroups = [...proxyGroups, globalGroup];
+            }
         }
 
         // 基础配置
