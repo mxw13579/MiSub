@@ -139,7 +139,8 @@ function buildBuiltinGlobalGroup(proxyGroups, publicProxies) {
     if (!Array.isArray(proxyGroups) || proxyGroups.length === 0) return null;
     if (proxyGroups.some(g => String(g?.name || '').trim().toUpperCase() === 'GLOBAL')) return null;
 
-    const primaryGroups = [];
+    const autoEntryGroups = [];
+    const selectEntryGroups = [];
     const regionOrMainGroups = [];
     const sourceGroups = [];
 
@@ -148,8 +149,13 @@ function buildBuiltinGlobalGroup(proxyGroups, publicProxies) {
         if (!name || group.hidden) return;
         if (NON_GLOBAL_ROUTING_GROUP_REGEX.test(name)) return;
 
+        const isAutoType = ['url-test', 'fallback', 'load-balance'].includes(String(group?.type || '').toLowerCase());
         if (PRIMARY_ENTRY_GROUP_REGEX.test(name)) {
-            primaryGroups.push(name);
+            if (isAutoType || /(自动选择|故障转移|负载均衡|Auto|Fallback)/i.test(name)) {
+                autoEntryGroups.push(name);
+            } else {
+                selectEntryGroups.push(name);
+            }
         } else if (SOURCE_GROUP_PREFIX_REGEX.test(name)) {
             sourceGroups.push(name);
         } else {
@@ -157,11 +163,16 @@ function buildBuiltinGlobalGroup(proxyGroups, publicProxies) {
         }
     });
 
-    const nodeNames = (publicProxies || []).map(p => p?.name).filter(Boolean);
+    const hasStructuredSubGroups = regionOrMainGroups.length > 0 || sourceGroups.length > 0;
+    const nodeNames = hasStructuredSubGroups
+        ? []
+        : (publicProxies || []).map(p => p?.name).filter(Boolean);
+
     const members = Array.from(new Set([
-        ...primaryGroups,
-        ...regionOrMainGroups,
+        ...autoEntryGroups,
         ...sourceGroups,
+        ...regionOrMainGroups,
+        ...(hasStructuredSubGroups ? [] : selectEntryGroups),
         ...nodeNames,
         'DIRECT',
         'REJECT'

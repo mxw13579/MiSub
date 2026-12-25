@@ -128,7 +128,8 @@ function buildGlobalProxyGroup(renderedProxyGroups, renderedProxies) {
         return null;
     }
 
-    const primaryGroups = [];
+    const autoEntryGroups = [];
+    const selectEntryGroups = [];
     const regionOrMainGroups = [];
     const sourceGroups = [];
 
@@ -137,8 +138,13 @@ function buildGlobalProxyGroup(renderedProxyGroups, renderedProxies) {
         if (!name || group.hidden) return;
         if (NON_GLOBAL_ROUTING_GROUP_REGEX.test(name)) return;
 
+        const isAutoType = ['url-test', 'fallback', 'load-balance'].includes(String(group?.type || '').toLowerCase());
         if (PRIMARY_ENTRY_GROUP_REGEX.test(name)) {
-            primaryGroups.push(name);
+            if (isAutoType || /(自动选择|故障转移|负载均衡|Auto|Fallback)/i.test(name)) {
+                autoEntryGroups.push(name);
+            } else {
+                selectEntryGroups.push(name);
+            }
         } else if (SOURCE_GROUP_PREFIX_REGEX.test(name)) {
             sourceGroups.push(name);
         } else {
@@ -146,11 +152,18 @@ function buildGlobalProxyGroup(renderedProxyGroups, renderedProxies) {
         }
     });
 
-    const nodeNames = (renderedProxies || []).map(p => p?.name).filter(Boolean);
+    const hasStructuredSubGroups = regionOrMainGroups.length > 0 || sourceGroups.length > 0;
+    const nodeNames = hasStructuredSubGroups
+        ? []
+        : (renderedProxies || []).map(p => p?.name).filter(Boolean);
+
+    // 与规则模式保持一致：当存在国家/订阅源分组时，GLOBAL 仅收纳清晰的国家与订阅源分组（不在顶层平铺散乱单节点，
+    // 在 Clash Verge 等客户端点击任一国家分组时会自动在下方联动展开该国家的节点列表）
     const members = Array.from(new Set([
-        ...primaryGroups,
-        ...regionOrMainGroups,
+        ...autoEntryGroups,
         ...sourceGroups,
+        ...regionOrMainGroups,
+        ...(hasStructuredSubGroups ? [] : selectEntryGroups),
         ...nodeNames,
         'DIRECT',
         'REJECT'

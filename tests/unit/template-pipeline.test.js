@@ -578,7 +578,7 @@ custom_proxy_group=🤖 AI 服务\`select\`[]🚀 节点选择\`[]DIRECT
         expect(parsed.rules).toContain('RULE-SET,ai_0,🤖 AI 服务');
     });
 
-    it('pins visible region and source groups ahead of fixed nodes in Clash GLOBAL group', () => {
+    it('groups Clash GLOBAL cleanly by source and region groups without loose single-node clutter', () => {
         const rendered = renderClashFromIniTemplate(`
 [custom]
 ruleset=🎯 全球直连,[]GEOIP,CN
@@ -598,20 +598,13 @@ custom_proxy_group=♻️ 自动选择\`url-test\`[]<%regionAutoChain%>\`http://
 
         expect(globalGroup).toBeDefined();
         expect(globalGroup.type).toBe('select');
-        // Primary & Region groups must come before Source groups, which must come before individual fixed nodes and DIRECT/REJECT
-        const hkIdx = globalGroup.proxies.indexOf('🇭🇰 香港');
-        const usIdx = globalGroup.proxies.indexOf('🇺🇸 美国');
-        const srcIdx = globalGroup.proxies.indexOf('🏠 自建');
-        const fixedNodeIdx = globalGroup.proxies.indexOf('🇭🇰 自建-香港-01');
-        const directIdx = globalGroup.proxies.indexOf('DIRECT');
-
-        expect(globalGroup.proxies[0]).toBe('🚀 节点选择');
-        expect(hkIdx).toBeGreaterThan(0);
-        expect(usIdx).toBeGreaterThan(0);
-        expect(hkIdx).toBeLessThan(srcIdx);
-        expect(srcIdx).toBeLessThan(fixedNodeIdx);
-        expect(fixedNodeIdx).toBeLessThan(directIdx);
-        // Hidden internal auto-fastest groups should not clutter GLOBAL
+        expect(globalGroup.proxies[0]).toBe('♻️ 自动选择');
+        expect(globalGroup.proxies).toContain('🏠 自建');
+        expect(globalGroup.proxies).toContain('🇭🇰 香港');
+        expect(globalGroup.proxies).toContain('🇺🇸 美国');
+        expect(globalGroup.proxies).toContain('DIRECT');
+        // Loose individual nodes and hidden internal auto-fastest groups should not clutter GLOBAL
+        expect(globalGroup.proxies).not.toContain('🇭🇰 自建-香港-01');
         expect(globalGroup.proxies.some(name => name.startsWith('⚡ '))).toBe(false);
     });
 
