@@ -2,7 +2,7 @@ import { NODE_PROTOCOL_REGEX } from '@/constants/nodeProtocols.js';
 
 export const countryCodeMap = {
   'hk': ['🇭🇰', '香港', 'HK'],
-  'tw': ['🇨🇳', '台湾', '臺灣'],
+  'tw': ['🇹🇼', '台湾', '臺灣'],
   'sg': ['🇸🇬', '新加坡', '狮城'],
   'jp': ['🇯🇵', '日本'],
   'us': ['🇺🇸', '美国', '美國'],

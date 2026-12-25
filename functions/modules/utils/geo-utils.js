@@ -10,7 +10,7 @@
 export const REGION_KEYWORDS = {
     '香港': ['HK', 'HKG', 'HKT', '香港', 'Hong Kong', 'HongKong'],
     '澳门': ['MO', 'MAC', 'MFM', '澳门', 'Macau', 'Macao'],
-    '台湾': ['TW', 'TPE', '台湾', '台北', 'Taiwan', 'Taipei'],
+    '台湾': ['TW', 'TPE', '台湾', '臺灣', '台北', '新北', '桃园', '台中', '高雄', '彰化', '新竹', 'Taiwan', 'Taipei'],
     '新加坡': ['SG', 'SIN', '新加坡', 'Singapore'],
     '日本': ['JP', 'JPN', 'NRT', 'HND', 'KIX', 'FUK', '东京', '大阪', '日本', 'Japan', 'Tokyo', 'Osaka', 'Fukuoka', 'Yokohama'],
     '美国': ['US', 'USA', 'LAX', 'SFO', 'SEA', 'JFK', 'NYC', 'ORD', 'DFW', 'IAD', '美国', 'United States', 'America', 'Los Angeles', 'New York', 'San Francisco', 'Seattle', 'Chicago', '洛杉矶', '纽约', '旧金山', '西雅图', '芝加哥'],
@@ -98,7 +98,7 @@ export const REGION_KEYWORDS = {
 export const REGION_EMOJI = {
     '香港': '🇭🇰',
     '澳门': '🇲🇴',
-    '台湾': '🇨🇳',
+    '台湾': '🇹🇼',
     '新加坡': '🇸🇬',
     '日本': '🇯🇵',
     '美国': '🇺🇸',

@@ -370,7 +370,7 @@ const getRegionEmoji = (region) => {
   // 常见国家/地区映射
   const regionMap = {
     'HK': '🇭🇰', 'Hong Kong': '🇭🇰', '香港': '🇭🇰',
-    'TW': '🇨🇳', 'Taiwan': '🇨🇳', '台湾': '🇨🇳',
+    'TW': '🇹🇼', 'Taiwan': '🇹🇼', '台湾': '🇹🇼',
     'JP': '🇯🇵', 'Japan': '🇯🇵', '日本': '🇯🇵',
     'US': '🇺🇸', 'United States': '🇺🇸', '美国': '🇺🇸',
     'SG': '🇸🇬', 'Singapore': '🇸🇬', '新加坡': '🇸🇬',

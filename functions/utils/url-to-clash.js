@@ -354,11 +354,17 @@ function parseTrojanUrl(url) {
  */
 function parseVmessUrl(url) {
     try {
-        // vmess://base64(json)
-        const base64Part = url.substring(8);
+        // vmess://base64(json) 或 vmess://base64(json)?dp=xxx#name
+        const params = parseQueryParams(url);
+        const urlName = extractName(url);
+        let base64Part = url.substring(8);
+        const cutIndex = base64Part.search(/[?#]/);
+        if (cutIndex !== -1) {
+            base64Part = base64Part.substring(0, cutIndex);
+        }
 
         // 标准化 Base64
-        let normalized = base64Part.replace(/-/g, '+').replace(/_/g, '/');
+        let normalized = base64Part.trim().replace(/-/g, '+').replace(/_/g, '/');
         while (normalized.length % 4) normalized += '=';
 
         // 使用 TextDecoder 正确解码 UTF-8 内容
@@ -371,7 +377,7 @@ function parseVmessUrl(url) {
         const config = JSON.parse(jsonStr);
 
         const proxy = {
-            name: config.ps || `VMess-${config.add}`,
+            name: config.ps || urlName || `VMess-${config.add}`,
             type: 'vmess',
             server: config.add || config.host || config.sni || '',
             port: parseInt(config.port),
@@ -1156,6 +1162,10 @@ function parseHttpsUrl(url) {
             proxy['skip-cert-verify'] = true;
         }
 
+        if (params.get('dp')) {
+            proxy['dialer-proxy'] = params.get('dp');
+        }
+
         proxy.udp = false;
         return proxy;
     } catch (e) {
@@ -1222,6 +1232,10 @@ function parseSocks5Url(url) {
 
         if (params.get('allowInsecure') === '1' || params.get('insecure') === '1') {
             proxy['skip-cert-verify'] = true;
+        }
+
+        if (params.get('dp')) {
+            proxy['dialer-proxy'] = params.get('dp');
         }
 
         return proxy;
@@ -1399,6 +1413,12 @@ export function urlsToClashProxies(urls, options = {}) {
 
             // [智能增强] 注入元数据
             proxy.metadata = extractNodeMetadata(proxy.name);
+
+            // 若识别为台湾节点但旧缓存/上游前缀带有 🇨🇳，统一归一化为 🇹🇼 方便直观区分
+            if (proxy.metadata.region === '台湾' && typeof proxy.name === 'string' && proxy.name.startsWith('🇨🇳')) {
+                proxy.name = `🇹🇼${proxy.name.slice('🇨🇳'.length)}`;
+                proxy.metadata.flag = '🇹🇼';
+            }
             
             // [自动补全] 仅在名称中完全没有国旗/地球 Emoji 时才尝试补全，避免重复添加或干扰用户重命名
             const HAS_EMOJI_REGEX = /([\u{1F1E6}-\u{1F1FF}]{2}|[\u{1F30D}-\u{1F30F}])/u;
