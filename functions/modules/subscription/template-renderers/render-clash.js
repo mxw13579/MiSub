@@ -19,9 +19,108 @@ function filterAutoSelectMembers(group) {
     return members.filter(member => !['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'].includes(String(member).toUpperCase()));
 }
 
-const NON_GLOBAL_ROUTING_GROUP_REGEX = /(直连|拦截|广告|净化|漏网|手[动選]切换|DIRECT|REJECT|FINAL)/i;
+const CLAUDE_STRICT_GROUP_NAME = '🛡️ Claude 防直连';
+const CLAUDE_UNSUPPORTED_REGION_REGEX = /(香港|澳门|中国|大陆|\bHK\b|\bHKG\b|Hong\s*Kong|\bMO\b|Macau|\bCN\b)/i;
+const CLAUDE_RULE_MATCH_REGEX = /(?:^|,)(?:anthropic|claude\.(?:ai|com|gg)|claudeusercontent\.com|160\.79\.104\.0\/2[13]|153\.61\.208\.0\/20|2607:6bc0::)/i;
+const CLAUDE_PREFERRED_REGION_ORDER = ['美国', '新加坡', '日本', '台湾', '韩国', '英国', '德国'];
+
+const NON_GLOBAL_ROUTING_GROUP_REGEX = /(直连|拦截|广告|净化|漏网|手[动選]切换|Claude|防直连|DIRECT|REJECT|FINAL)/i;
 const PRIMARY_ENTRY_GROUP_REGEX = /(节点选择|自动选择|故障转移|负载均衡|Proxy|Select|Auto|Fallback)/i;
 const SOURCE_GROUP_PREFIX_REGEX = /^(?:🏠|📦)\s*/u;
+
+function groupContainsDirect(group, groupMap, visited = new Set()) {
+    if (!group || !group.name || visited.has(group.name)) return false;
+    visited.add(group.name);
+    const members = Array.isArray(group.proxies) ? group.proxies : [];
+    for (const member of members) {
+        const upper = String(member || '').trim().toUpperCase();
+        if (upper === 'DIRECT') return true;
+        if (groupMap.has(member) && groupContainsDirect(groupMap.get(member), groupMap, visited)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function buildClaudeStrictGroup(renderedProxyGroups, renderedProxies) {
+    const groupMap = new Map((renderedProxyGroups || []).map(g => [g.name, g]));
+
+    // 1. 优先挑选绝不包含 DIRECT（含递归子组）且非港/澳/大陆的地区分组（按 美国 -> 新加坡 -> 日本 -> 台湾... 排序）
+    const safeRegionGroups = (renderedProxyGroups || [])
+        .filter(g => {
+            const name = String(g?.name || '').trim();
+            if (!name || g.hidden) return false;
+            if (name === 'GLOBAL' || name === CLAUDE_STRICT_GROUP_NAME) return false;
+            if (NON_GLOBAL_ROUTING_GROUP_REGEX.test(name)) return false;
+            if (PRIMARY_ENTRY_GROUP_REGEX.test(name) || SOURCE_GROUP_PREFIX_REGEX.test(name)) return false;
+            if (CLAUDE_UNSUPPORTED_REGION_REGEX.test(name)) return false;
+            if (groupContainsDirect(g, groupMap)) return false;
+            return Array.isArray(g.proxies) && g.proxies.length > 0;
+        })
+        .map(g => g.name)
+        .sort((a, b) => {
+            const idxA = CLAUDE_PREFERRED_REGION_ORDER.findIndex(r => a.includes(r));
+            const idxB = CLAUDE_PREFERRED_REGION_ORDER.findIndex(r => b.includes(r));
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return 0;
+        });
+
+    // 2. 挑选非港/澳/大陆的具体单节点作为直选备选（同样绝不含 DIRECT）
+    const allNodes = (renderedProxies || []).map(p => p?.name).filter(Boolean);
+    const preferredNodes = allNodes.filter(name => !CLAUDE_UNSUPPORTED_REGION_REGEX.test(name));
+    const fallbackNodes = preferredNodes.length > 0 ? preferredNodes : allNodes;
+
+    // 3. 末尾固定追加 REJECT（绝不放 DIRECT；当没有任何可用节点时唯一出口即为 REJECT 阻断出网）
+    const members = Array.from(new Set([
+        ...safeRegionGroups,
+        ...fallbackNodes,
+        'REJECT'
+    ]));
+
+    return {
+        name: CLAUDE_STRICT_GROUP_NAME,
+        type: 'select',
+        proxies: members
+    };
+}
+
+function buildClaudeStrictRules(targetGroup = CLAUDE_STRICT_GROUP_NAME, { includeGeosite = false } = {}) {
+    return [
+        `DOMAIN-SUFFIX,claude.ai,${targetGroup}`,
+        `DOMAIN-SUFFIX,claude.com,${targetGroup}`,
+        `DOMAIN-SUFFIX,claude.gg,${targetGroup}`,
+        `DOMAIN-SUFFIX,claudeusercontent.com,${targetGroup}`,
+        `DOMAIN-SUFFIX,anthropic.com,${targetGroup}`,
+        `DOMAIN-KEYWORD,anthropic,${targetGroup}`,
+        ...(includeGeosite ? [`GEOSITE,anthropic,${targetGroup}`] : []),
+        `IP-CIDR,160.79.104.0/21,${targetGroup},no-resolve`,
+        `IP-CIDR,153.61.208.0/20,${targetGroup},no-resolve`,
+        `IP-CIDR6,2607:6bc0::/32,${targetGroup},no-resolve`
+    ];
+}
+
+function injectClaudeStrictRulesAtTop(existingRules) {
+    const cleaned = (existingRules || []).filter(rule => !CLAUDE_RULE_MATCH_REGEX.test(String(rule || '')));
+    const usesGeosite = cleaned.some(rule => String(rule || '').trim().toUpperCase().startsWith('GEOSITE,'));
+    const claudeRules = buildClaudeStrictRules(CLAUDE_STRICT_GROUP_NAME, { includeGeosite: usesGeosite });
+
+    // 仅保留最顶部的局域网 private/local 直连规则在前，其余所有规则之前立刻锁死 Claude 防直连规则
+    let insertIdx = 0;
+    while (
+        insertIdx < cleaned.length &&
+        /^(?:GEOSITE,private,|GEOIP,private,|DOMAIN-SUFFIX,(?:local|lan|localhost),)/i.test(String(cleaned[insertIdx] || '').trim())
+    ) {
+        insertIdx++;
+    }
+
+    return [
+        ...cleaned.slice(0, insertIdx),
+        ...claudeRules,
+        ...cleaned.slice(insertIdx)
+    ];
+}
 
 function buildGlobalProxyGroup(renderedProxyGroups, renderedProxies) {
     if (!Array.isArray(renderedProxyGroups) || renderedProxyGroups.length === 0) return null;
@@ -236,6 +335,11 @@ export function renderClashFromTemplateModel(model) {
             'https://doh.pub/dns-query'
         ];
 
+    const claudeRemoteDoH = [
+        `https://1.1.1.1/dns-query#${CLAUDE_STRICT_GROUP_NAME}`,
+        `https://8.8.8.8/dns-query#${CLAUDE_STRICT_GROUP_NAME}`
+    ];
+
     const config = {
         'mixed-port': 7890,
         'allow-lan': true,
@@ -296,7 +400,12 @@ export function renderClashFromTemplateModel(model) {
             'proxy-server-nameserver': domesticDns,
             'direct-nameserver': domesticDns,
             'nameserver-policy': {
-                'geosite:cn,private': domesticDns
+                'geosite:cn,private': domesticDns,
+                '+.claude.ai': claudeRemoteDoH,
+                '+.claude.com': claudeRemoteDoH,
+                '+.claude.gg': claudeRemoteDoH,
+                '+.claudeusercontent.com': claudeRemoteDoH,
+                '+.anthropic.com': claudeRemoteDoH
             },
             'enhanced-mode': 'fake-ip',
             'fake-ip-range': '198.18.0.1/16',
@@ -371,6 +480,14 @@ export function renderClashFromTemplateModel(model) {
                         ...group.options
                     };
                 });
+
+            if (!renderedGroups.some(g => g.name === CLAUDE_STRICT_GROUP_NAME)) {
+                const claudeGroup = buildClaudeStrictGroup(renderedGroups, renderedProxies);
+                // 放在主选择组（第 0 项）之后，既显眼又不破坏默认首组顺序
+                const insertPos = renderedGroups.length > 0 ? 1 : 0;
+                renderedGroups.splice(insertPos, 0, claudeGroup);
+            }
+
             const globalGroup = buildGlobalProxyGroup(renderedGroups, renderedProxies);
             if (globalGroup) {
                 renderedGroups.push(globalGroup);
@@ -378,12 +495,14 @@ export function renderClashFromTemplateModel(model) {
             return renderedGroups;
         })(),
         'rule-providers': Object.keys(ruleProviders).length > 0 ? ruleProviders : undefined,
-        'rules': normalizedModel.rules.map(rule => {
-            if (String(rule.type || '').toUpperCase() !== 'RULE-SET' || !rule.value) {
-                return mapRule(rule, ruleProviderMap, ruleProviders);
-            }
-            return mapRule({ ...rule, value: toClashRuleProviderUrl(rule.value) }, ruleProviderMap, ruleProviders);
-        }).filter(Boolean),
+        'rules': injectClaudeStrictRulesAtTop(
+            normalizedModel.rules.map(rule => {
+                if (String(rule.type || '').toUpperCase() !== 'RULE-SET' || !rule.value) {
+                    return mapRule(rule, ruleProviderMap, ruleProviders);
+                }
+                return mapRule({ ...rule, value: toClashRuleProviderUrl(rule.value) }, ruleProviderMap, ruleProviders);
+            }).filter(Boolean)
+        ),
         'profile': {
             'store-selected': true,
             'store-fake-ip': true,

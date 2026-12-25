@@ -614,4 +614,36 @@ custom_proxy_group=♻️ 自动选择\`url-test\`[]<%regionAutoChain%>\`http://
         // Hidden internal auto-fastest groups should not clutter GLOBAL
         expect(globalGroup.proxies.some(name => name.startsWith('⚡ '))).toBe(false);
     });
+
+    it('enforces fail-closed non-DIRECT routing for all Claude and Anthropic domains and CIDRs', () => {
+        const rendered = renderClashFromIniTemplate(`
+[custom]
+ruleset=🎯 全球直连,[]GEOIP,CN
+ruleset=🚀 节点选择,[]DOMAIN-SUFFIX,claude.ai
+ruleset=🚀 节点选择,[]FINAL
+custom_proxy_group=🚀 节点选择\`select\`[]♻️ 自动选择\`[]<%sourceStrategyChain%>\`[]<%regionSelectChain%>\`[]DIRECT
+custom_proxy_group=♻️ 自动选择\`url-test\`[]<%regionAutoChain%>\`http://cp.cloudflare.com/generate_204\`300,,120
+`, {
+            proxies: [
+                { name: '🇭🇰 自建-香港-01', type: 'trojan', server: '1.1.1.1', port: 443, password: 'pass' },
+                { name: '🇺🇸 自建-美国-01', type: 'trojan', server: '2.2.2.1', port: 443, password: 'pass' }
+            ]
+        });
+
+        const parsed = yaml.load(rendered);
+        const claudeGroup = parsed['proxy-groups'].find(g => g.name === '🛡️ Claude 防直连');
+
+        expect(claudeGroup).toBeDefined();
+        expect(claudeGroup.proxies).not.toContain('DIRECT');
+        expect(claudeGroup.proxies).not.toContain('🚀 节点选择');
+        expect(claudeGroup.proxies).not.toContain('🇭🇰 香港');
+        expect(claudeGroup.proxies[0]).toBe('🇺🇸 美国');
+        expect(claudeGroup.proxies).toContain('REJECT');
+
+        expect(parsed.rules).toContain('DOMAIN-SUFFIX,claude.ai,🛡️ Claude 防直连');
+        expect(parsed.rules).toContain('DOMAIN-SUFFIX,anthropic.com,🛡️ Claude 防直连');
+        expect(parsed.rules).toContain('IP-CIDR,160.79.104.0/21,🛡️ Claude 防直连,no-resolve');
+        expect(parsed.rules).toContain('IP-CIDR6,2607:6bc0::/32,🛡️ Claude 防直连,no-resolve');
+        expect(parsed.rules).not.toContain('DOMAIN-SUFFIX,claude.ai,🚀 节点选择');
+    });
 });

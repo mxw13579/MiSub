@@ -68,9 +68,72 @@ function deduplicateNames(proxies) {
     });
 }
 
-const NON_GLOBAL_ROUTING_GROUP_REGEX = /(直连|拦截|广告|净化|漏网|手[动選]切换|DIRECT|REJECT|FINAL)/i;
+const CLAUDE_STRICT_GROUP_NAME = '🛡️ Claude 防直连';
+const CLAUDE_UNSUPPORTED_REGION_REGEX = /(香港|澳门|中国|大陆|\bHK\b|\bHKG\b|Hong\s*Kong|\bMO\b|Macau|\bCN\b)/i;
+const CLAUDE_RULE_MATCH_REGEX = /(?:^|,)(?:anthropic|claude\.(?:ai|com|gg)|claudeusercontent\.com|160\.79\.104\.0\/2[13]|153\.61\.208\.0\/20|2607:6bc0::)/i;
+const CLAUDE_PREFERRED_REGION_ORDER = ['美国', '狮城', '新加坡', '日本', '台湾', '韩国', '英国', '德国'];
+
+const NON_GLOBAL_ROUTING_GROUP_REGEX = /(直连|拦截|广告|净化|漏网|手[动選]切换|Claude|防直连|DIRECT|REJECT|FINAL)/i;
 const PRIMARY_ENTRY_GROUP_REGEX = /(节点选择|自动选择|故障转移|负载均衡|总出口|Proxy|Select|Auto|Fallback)/i;
 const SOURCE_GROUP_PREFIX_REGEX = /^(?:🏠|📦)\s*/u;
+
+function buildBuiltinClaudeStrictGroup(proxyGroups, publicProxies) {
+    const groupMap = new Map((proxyGroups || []).map(g => [g.name, g]));
+    const hasDirect = (grp, visited = new Set()) => {
+        if (!grp || !grp.name || visited.has(grp.name)) return false;
+        visited.add(grp.name);
+        for (const m of (grp.proxies || [])) {
+            if (String(m || '').trim().toUpperCase() === 'DIRECT') return true;
+            if (groupMap.has(m) && hasDirect(groupMap.get(m), visited)) return true;
+        }
+        return false;
+    };
+
+    const safeRegionGroups = (proxyGroups || [])
+        .filter(g => {
+            const name = String(g?.name || '').trim();
+            if (!name || g.hidden) return false;
+            if (NON_GLOBAL_ROUTING_GROUP_REGEX.test(name) || PRIMARY_ENTRY_GROUP_REGEX.test(name)) return false;
+            if (!/节点|美国|新加坡|狮城|日本|台湾|韩国|英国|德国/.test(name)) return false;
+            if (CLAUDE_UNSUPPORTED_REGION_REGEX.test(name)) return false;
+            return !hasDirect(g);
+        })
+        .map(g => g.name)
+        .sort((a, b) => {
+            const idxA = CLAUDE_PREFERRED_REGION_ORDER.findIndex(r => a.includes(r));
+            const idxB = CLAUDE_PREFERRED_REGION_ORDER.findIndex(r => b.includes(r));
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return 0;
+        });
+
+    const allNodes = (publicProxies || []).map(p => p?.name).filter(Boolean);
+    const preferredNodes = allNodes.filter(n => !CLAUDE_UNSUPPORTED_REGION_REGEX.test(n));
+    const fallbackNodes = preferredNodes.length > 0 ? preferredNodes : allNodes;
+
+    return {
+        name: CLAUDE_STRICT_GROUP_NAME,
+        type: 'select',
+        proxies: Array.from(new Set([...safeRegionGroups, ...fallbackNodes, 'REJECT']))
+    };
+}
+
+function injectBuiltinClaudeStrictRules(existingRules) {
+    const cleaned = (existingRules || []).filter(r => !CLAUDE_RULE_MATCH_REGEX.test(String(r || '')));
+    const strictRules = [
+        `DOMAIN-SUFFIX,claude.ai,${CLAUDE_STRICT_GROUP_NAME}`,
+        `DOMAIN-SUFFIX,claude.com,${CLAUDE_STRICT_GROUP_NAME}`,
+        `DOMAIN-SUFFIX,claude.gg,${CLAUDE_STRICT_GROUP_NAME}`,
+        `DOMAIN-SUFFIX,claudeusercontent.com,${CLAUDE_STRICT_GROUP_NAME}`,
+        `DOMAIN-SUFFIX,anthropic.com,${CLAUDE_STRICT_GROUP_NAME}`,
+        `DOMAIN-KEYWORD,anthropic,${CLAUDE_STRICT_GROUP_NAME}`,
+        `IP-CIDR,160.79.104.0/21,${CLAUDE_STRICT_GROUP_NAME},no-resolve`,
+        `IP-CIDR,153.61.208.0/20,${CLAUDE_STRICT_GROUP_NAME},no-resolve`,
+        `IP-CIDR6,2607:6bc0::/32,${CLAUDE_STRICT_GROUP_NAME},no-resolve`
+    ];
+    return [...strictRules, ...cleaned];
+}
 
 function buildBuiltinGlobalGroup(proxyGroups, publicProxies) {
     if (!Array.isArray(proxyGroups) || proxyGroups.length === 0) return null;
@@ -235,11 +298,22 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
         }
 
         if (!isHiddifyClient) {
+            if (!proxyGroups.some(g => g.name === CLAUDE_STRICT_GROUP_NAME)) {
+                const claudeGroup = buildBuiltinClaudeStrictGroup(proxyGroups, publicProxies);
+                const insertPos = proxyGroups.length > 0 ? 1 : 0;
+                proxyGroups = [
+                    ...proxyGroups.slice(0, insertPos),
+                    claudeGroup,
+                    ...proxyGroups.slice(insertPos)
+                ];
+            }
             const globalGroup = buildBuiltinGlobalGroup(proxyGroups, publicProxies);
             if (globalGroup) {
                 proxyGroups = [...proxyGroups, globalGroup];
             }
         }
+
+        const finalClashRules = isHiddifyClient ? clashRules : injectBuiltinClaudeStrictRules(clashRules);
 
         // 基础配置
         const config = {
@@ -270,7 +344,7 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
 
             'proxy-groups': proxyGroups,
             ...(Object.keys(ruleProviders).length ? { 'rule-providers': ruleProviders } : {}),
-            'rules': clashRules
+            'rules': finalClashRules
         };
 
         let yamlStr = yaml.dump(config, {
